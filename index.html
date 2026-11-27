@@ -28,15 +28,15 @@
 	<body>
 		<div class="container">
 		<h1>CS184/284A Fall 2026 Homework 4 Write-Up</h1>
-		<div style="text-align: center;">Names: </div>
+		<div style="text-align: center;">Names: Aahil Syed</div>
 
 		<br>
 
-		Link to webpage: (TODO) <a href="https://cs184.eecs.berkeley.edu/fa26">cs184.eecs.berkeley.edu/fa26</a>
+		Link to webpage: <a href="https://cal-cs184-student.github.io/hw4-aahils-writeup/">https://cal-cs184-student.github.io/hw4-aahils-writeup/</a>
 
 		<br>
 
-		Link to GitHub repository: (TODO) <a href="https://cs184.eecs.berkeley.edu/fa26">cs184.eecs.berkeley.edu/fa26</a>
+		Link to GitHub repository: <a href="https://github.com/cal-cs184-student/hw4-aahils-writeup">https://github.com/cal-cs184-student/hw4-aahils-writeup</a>
 
 		<figure>
 			<img src="assets/clothsim.png" alt="Cloth draped over sphere" style="width:70%"/>
@@ -48,62 +48,478 @@
 		-->
 
 		<h2>Overview</h2>
-		Give a high-level overview of what you implemented in this homework. Think about what you've built as a whole. Share your thoughts on what interesting things you've learned from completing the homework.
+		<p>
+		In this homework I built a real-time cloth simulator. The cloth is a grid of point masses connected by structural, shearing, and bending springs. Every time
+		step, I add up gravity and the spring forces, move each mass with Verlet integration, and stop any spring from stretching too far. On top of that I added
+		collisions with spheres and planes, and self-collision using spatial hashing so the cloth can fold onto itself without clipping through. Lastly, I wrote GLSL
+		shaders to render it on the GPU: diffuse, Blinn-Phong, texture mapping, bump and displacement mapping, and mirror reflections.
+
+		The thing that stuck with me most is that the cloth's behavior depends on the ratio between the spring constant and the mass, not either one by itself. Making
+		both 10 times bigger changes nothing, but making the springs too stiff for how light the cloth is makes the whole simulation blow up. I also learned how
+		easily one edge case can break everything, since my cloth fell straight through the floor because its bottom row started exactly on the plane. The shaders felt
+		like the opposite of the path tracer from the last homework. Instead of carefully simulating light, cheap tricks like bump maps and environment maps still look
+		convincing at 60 frames per second.
+		</p>
 
 		<h2>Part 1: Masses and springs</h2>
-		Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.
 
-		<p>Here is an example 2x2 gridlike structure using an HTML table. Each <b>tr</b> is a row and each <b>td</b> is a column in that row. You might find this useful for framing and showing your result images in an organized fashion.</p>
+		<p>
+		Cloth::buildGrid fills the cloth's point_masses and springs vectors using its width, height, num_width_points, and num_height_points. The masses are evenly
+		spaced, so neighbors are dx = width / (num_width_points - 1) apart in one direction and dy = height / (num_height_points - 1) apart in the other. This puts the
+		first mass at (0, 0) and the last mass at (width, height). If the cloth is HORIZONTAL, the mass at grid index (x, y) goes at (x * dx, 1, y * dy), so the cloth lies
+		flat in the xz plane at height 1. If it is VERTICAL, the mass goes at (x * dx, y * dy, z), where z is a small random offset between -1/1000 and 1/1000 from rand().
+		The offset keeps a vertical cloth from being perfectly flat, which would look unrealistic once it starts moving. For each mass I check if its (x, y) index is in the
+		pinned vector and set its pinned flag if it is. The masses are stored in row-major order, with y as the outer loop and x as the inner loop, so the mass at (x, y)
+		is at index y * num_width_points + x.
+		</p>
+		<p>
+		I only add springs after every mass has been created. A spring stores pointers to its two masses, and adding to a std::vector can reallocate it and move every
+		element, which would leave those pointers pointing at nothing. Once all the masses exist, I loop over the grid again and connect each mass to its neighbors.
+		Structural springs go to the mass on the left (x - 1, y) and the mass above (x, y - 1), which holds the grid together. Shearing springs go to the upper left
+		diagonal (x - 1, y - 1) and the upper right diagonal (x + 1, y - 1), which keeps each square from collapsing into a parallelogram. Bending springs go to the mass
+		two to the left (x - 2, y) and the mass two above (x, y - 2), which makes the cloth resist folding. Before adding a spring I check that the neighbor exists, so
+		masses on the edges only get springs that stay inside the grid. Since each mass only connects to the left and above, every pair is connected exactly once.
+		</p>
 		<div style="display: flex; flex-direction: column; align-items: center;">
 			<table style="width: 100%; text-align: center; border-collapse: collapse;">
 			  <tr>
-				<td style="text-align: center;">
-				  <img src="assets/clothsim.png" width="400px"/>
-				  <figcaption>Caption goes here.</figcaption>
-				</td>
-				<td style="text-align: center;">
-				  <img src="assets/clothsim.png" width="400px"/>
-				  <figcaption>Caption goes here.</figcaption>
+				<td colspan="2" style="text-align: center;">
+				  <img src="assets/part1/pinned2_overview.png" width="400px"/>
+				  <figcaption>scene/pinned2.json with all constraints</figcaption>
 				</td>
 			  </tr>
 			  <tr>
 				<td style="text-align: center;">
-				  <img src="assets/clothsim.png" width="400px"/>
-				  <figcaption>Caption goes here.</figcaption>
+				  <img src="assets/part1/no_shearing.png" width="400px"/>
+				  <figcaption>No shearing constraints</figcaption>
 				</td>
 				<td style="text-align: center;">
-				  <img src="assets/clothsim.png" width="400px"/>
-				  <figcaption>Caption goes here.</figcaption>
+				  <img src="assets/part1/only_shearing.png" width="400px"/>
+				  <figcaption>Only shearing constraints</figcaption>
+				</td>
+			  </tr>
+			  <tr>
+				<td colspan="2" style="text-align: center;">
+				  <img src="assets/part1/all_constraints.png" width="400px"/>
+				  <figcaption>All constraints</figcaption>
 				</td>
 			  </tr>
 			</table>
 		</div>
+		<p>
+		In these close-ups the cloth is rotated about 45 degrees on screen, so its edges run diagonally like in the first image. Without shearing, the wireframe is a grid
+		of lines parallel to the cloth's edges. These are the structural springs, and the bending springs sit right on top of them since they connect masses two apart
+		along the same rows and columns. With only shearing, those lines disappear and only the diagonals across each square are left, which look horizontal and
+		vertical here because of the rotation. With all constraints on, both patterns show up together, so every square is crossed by an X.
+		</p>
 
 		<h2>Part 2: Simulation via numerical integration</h2>
-		Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.
+
+		<p>
+		Cloth::simulate moves the cloth forward by one time step, delta_t. First, compute the total force on every mass. I reset each mass's forces at the start of the
+		step so old forces don't build up. Each mass has m = width * height * density / (num_width_points * num_height_points), and since gravity is the same for every
+		mass, I add up the external accelerations once, multiply by m, and set every mass's forces to that. Then loop over every spring, skipping it if its type is turned
+		off in the GUI, and apply Hooke's law F_s = ks * (||p_a - p_b|| - rest_length). The force points along the spring, so I multiply F_s by the unit vector from
+		p_a to p_b, add it to mass a, and subtract it from mass b. A stretched spring pulls its masses together and a compressed one pushes them apart. Bending springs
+		use 0.2 * ks, since cloth should resist folding a lot less than it resists stretching.
+		</p>
+		<p>
+		Next, Verlet integration finds each mass's new position from its current and last positions without storing a velocity. The new position is
+		x_t + (1 - d) * (x_t - x_last) + a_t * delta_t^2, where a_t is the total force divided by m and d is the damping. The GUI's damping is a percentage, so I divide
+		it by 100. I save the current position into last_position before overwriting it, and skip pinned masses so they never move. Finally, following Provot 1995, I
+		check every spring and if it is more than 10% longer than its rest length, I move its two masses toward each other along the spring until it is exactly 10%
+		longer. Each mass moves half the correction, unless one is pinned, then the other mass takes all of it. If both are pinned I skip it, since two pinned masses never
+		move from their starting positions, which are exactly the rest length apart.
+		</p>
+		<p>
+		To compare parameters I also ran pinned2.json without the GUI and recorded where the lowest point of the cloth ended up and when it stopped moving. The cloth
+		starts flat at y = 1 and is 1 unit long, so a lowest point near y = 0 means it hangs at about its rest length, and anything lower means it stretched.
+		</p>
+		<table style="width: 100%; text-align: center; border-collapse: collapse;" border="1">
+			<tr>
+				<th>ks (N/m)</th><th>Density (GUI)</th><th>Damping (%)</th><th>Lowest y at rest</th><th>Time to settle</th>
+			</tr>
+			<tr><td>5000</td><td>15</td><td>0.2</td><td>-0.083</td><td>3.5 s</td></tr>
+			<tr><td>500</td><td>15</td><td>0.2</td><td>-0.145</td><td>never fully still</td></tr>
+			<tr><td>50000</td><td>15</td><td>0.2</td><td>-0.022</td><td>under 3.4 s</td></tr>
+			<tr><td>5000</td><td>1.5</td><td>0.2</td><td>-0.022</td><td>3.0 s</td></tr>
+			<tr><td>5000</td><td>150</td><td>0.2</td><td>-0.145</td><td>never fully still</td></tr>
+			<tr><td>5000</td><td>15</td><td>0</td><td>still swinging</td><td>never</td></tr>
+			<tr><td>5000</td><td>15</td><td>0.05</td><td>-0.083</td><td>12.2 s</td></tr>
+			<tr><td>5000</td><td>15</td><td>1</td><td>-0.083</td><td>14.5 s</td></tr>
+		</table>
+		<p>
+		With a very low ks, the springs are weak compared to gravity, so the cloth stretches as far as the 10% limit lets it and hangs the lowest. It looks loose and saggy,
+		has more small wrinkles along the top between the pinned corners, and never fully stops moving. With a very high ks, the springs barely stretch, so the cloth stays
+		close to its rest length and looks stiff and smooth, with just one wide fold across the top.
+		</p>
+		<div style="display: flex; flex-direction: column; align-items: center;">
+			<table style="width: 100%; text-align: center; border-collapse: collapse;">
+			  <tr>
+				<td style="text-align: center;">
+				  <img src="assets/part2/ks_low.png" width="400px"/>
+				  <figcaption>ks = 500</figcaption>
+				</td>
+				<td style="text-align: center;">
+				  <img src="assets/part2/ks_high.png" width="400px"/>
+				  <figcaption>ks = 50000</figcaption>
+				</td>
+			  </tr>
+			</table>
+		</div>
+		<p>
+		Density does the opposite of ks. Higher density means heavier masses, so gravity pulls harder on the same springs and the cloth sags more, while lower density
+		makes it light and it barely stretches. Only the ratio between the two actually matters. ks = 500 with density 1.5 gave the exact same result as ks = 5000 with
+		density 15, because the acceleration from a spring is ks * stretch / m but gravity's acceleration doesn't depend on mass at all, so scaling both by the same amount
+		leaves every acceleration the same.
+		</p>
+		<div style="display: flex; flex-direction: column; align-items: center;">
+			<table style="width: 100%; text-align: center; border-collapse: collapse;">
+			  <tr>
+				<td style="text-align: center;">
+				  <img src="assets/part2/density_low.png" width="400px"/>
+				  <figcaption>Density = 1.5</figcaption>
+				</td>
+				<td style="text-align: center;">
+				  <img src="assets/part2/density_high.png" width="400px"/>
+				  <figcaption>Density = 150</figcaption>
+				</td>
+			  </tr>
+			</table>
+		</div>
+		<p>
+		The ratio also decides whether the simulation is stable. I accidentally left ks at 50000 while setting density to 1.5, which makes the springs 1000 times stiffer
+		compared to the mass than the default. The springs vibrate so fast that one time step is too long to follow them, so Verlet overshoots more every step. The cloth
+		never falls and just crumples into a jittery mess near where it started. Lowering ks, raising density, or using more steps per frame fixes it.
+		</p>
+		<figure>
+			<img src="assets/part2/unstable.png" width="500px"/>
+			<figcaption>ks = 50000 and density = 1.5 is unstable</figcaption>
+		</figure>
+		<p>
+		Damping changes how the cloth gets to its resting shape, not the shape itself, since every damping value that settled ended at the same lowest point. With damping at
+		0 nothing takes energy out, so the cloth swings back and forth forever. With high damping the cloth falls slowly like it's moving through something thick and creeps
+		into place without swinging. For these two I had ks = 50000 and density = 150, which is 10 times both defaults, so the motion is the same as with the defaults.
+		</p>
+		<div style="display: flex; flex-direction: column; align-items: center;">
+			<table style="width: 100%; text-align: center; border-collapse: collapse;">
+			  <tr>
+				<td style="text-align: center;">
+				  <img src="assets/part2/damping_low.png" width="400px"/>
+				  <figcaption>Damping = 0%, still swinging</figcaption>
+				</td>
+				<td style="text-align: center;">
+				  <img src="assets/part2/damping_high.png" width="400px"/>
+				  <figcaption>Damping = 1%, at rest</figcaption>
+				</td>
+			  </tr>
+			</table>
+		</div>
+		<p>
+		Below is scene/pinned4.json at rest with the normal shader and the default parameters (ks = 5000, density = 15, damping = 0.2%). With all four corners pinned, the
+		cloth sags in the middle like a hammock instead of hanging down, and the edges curve inward between the corners.
+		</p>
+		<figure>
+			<img src="assets/part2/pinned4_rest.png" width="500px"/>
+			<figcaption>scene/pinned4.json at rest</figcaption>
+		</figure>
 
 		<h2>Part 3: Handling collisions with other objects</h2>
-		Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.
+
+		<p>
+		Collisions happen every time step after Verlet integration and before the spring length correction. In Cloth::simulate I loop over every unpinned mass and call
+		collide on every object in the scene. Both Sphere::collide and Plane::collide work the same way at the end. Find a target point on the surface, compute the
+		correction from the mass's last_position to that target, and set the new position to last_position + (1 - f) * correction, where f is the object's friction. With
+		no friction the mass lands right on the surface, and with friction it only goes part of the way, which is what makes the cloth grip the sphere instead of sliding off.
+		</p>
+		<p>
+		For spheres, a mass is inside if its distance from the center is at most the radius. I compare squared distances so non-colliding masses don't need a square
+		root. If it is inside, the target is the point where the line from the center through the mass hits the surface, origin + radius * (position - origin) / ||position - origin||.
+		For planes, a mass collides if it was on one side of the plane at last_position and is on the other side (or on it) at position, which I check with the sign of
+		(x - point) dot normal at both. The target is the mass projected onto the plane, moved SURFACE_OFFSET along the normal back toward the side it came from, so it
+		ends up just above the plane instead of exactly on it.
+		</p>
+		<p>
+		I also measured scene/sphere.json without the GUI. In all three runs no mass ended up inside the sphere.
+		</p>
+		<table style="width: 100%; text-align: center; border-collapse: collapse;" border="1">
+			<tr>
+				<th>ks (N/m)</th><th>Lowest point of cloth (y)</th><th>Widest reach from sphere center</th><th>Time to settle</th>
+			</tr>
+			<tr><td>500</td><td>-0.273</td><td>0.269</td><td>7.9 s</td></tr>
+			<tr><td>5000</td><td>-0.243</td><td>0.320</td><td>9.6 s</td></tr>
+			<tr><td>50000</td><td>-0.202</td><td>0.395</td><td>12.9 s</td></tr>
+		</table>
+		<div style="display: flex; flex-direction: column; align-items: center;">
+			<table style="width: 100%; text-align: center; border-collapse: collapse;">
+			  <tr>
+				<td style="text-align: center;">
+				  <img src="assets/part3/sphere_ks500.png" width="300px"/>
+				  <figcaption>ks = 500</figcaption>
+				</td>
+				<td style="text-align: center;">
+				  <img src="assets/part3/sphere_ks5000.png" width="300px"/>
+				  <figcaption>ks = 5000 (default)</figcaption>
+				</td>
+				<td style="text-align: center;">
+				  <img src="assets/part3/sphere_ks50000.png" width="300px"/>
+				  <figcaption>ks = 50000</figcaption>
+				</td>
+			  </tr>
+			</table>
+		</div>
+		<p>
+		With ks = 500 the springs are weak, so the cloth stretches under its own weight. It hangs the lowest and clings closest to the sphere, with the top following the
+		sphere almost exactly and many narrow folds hanging straight down below it. With ks = 50000 the cloth barely stretches, so it hangs the highest and acts stiff.
+		Instead of wrapping tightly it flares out wide in a few big rounded folds, and even the top doesn't sit smoothly on the sphere anymore. The default ks = 5000 is in
+		between, with fewer and wider folds than ks = 500 but still pretty close to the sphere.
+		</p>
+		<p>
+		Below is scene/plane.json with the cloth lying flat on the plane. The speckled pattern on the cloth is z-fighting. The cloth sits only a fraction of a millimeter
+		above the plane (SURFACE_OFFSET is 0.0001), so the depth buffer can't always tell which one is in front.
+		</p>
+		<figure>
+			<img src="assets/part3/plane_rest.png" width="500px"/>
+			<figcaption>scene/plane.json at rest</figcaption>
+		</figure>
 
 		<h2>Part 4: Handling self-collisions</h2>
-		Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.
+
+		<p>
+		Without self-collision the cloth passes right through itself when it folds. Checking every pair of masses would be O(n^2) every step, which is too slow, so I used
+		spatial hashing. Space is split into small boxes, and each mass only checks the other masses in its own box. Cloth::hash_position finds which box a position is in.
+		The boxes are w by h by t, where w = 3 * width / num_width_points, h = 3 * height / num_height_points, and t = max(w, h). I divide each coordinate by the box size
+		and floor it to get integer box coordinates (i, j, k), then combine them into one key (i * 211 + j) * 211 + k. 211 is bigger than the number of boxes along any axis
+		in these scenes, so different boxes always get different keys, and the keys stay small enough that a float stores them exactly.
+		</p>
+		<p>
+		Cloth::build_spatial_map runs at the start of every step. It clears the old map and loops over every mass, adding a pointer to it in the vector for its box's key.
+		Cloth::self_collide looks up the mass's box and loops over every other mass in it, skipping itself. If another mass is closer than 2 * thickness, I find the
+		correction that pushes this mass straight away from it until they are exactly 2 * thickness apart. I average all of these corrections, divide by simulation_steps,
+		and add the result to the mass's position. Dividing by the number of steps spreads the correction out over many small steps instead of one big jump, which keeps the
+		cloth from jittering. In Cloth::simulate I build the map and call self_collide on every unpinned mass right after Verlet integration.
+		</p>
+		<p>
+		This part ended up exposing a bug in my plane collision from Part 3. In selfCollision.json the cloth starts vertical with its bottom row exactly on the plane at
+		y = 0, and my Plane::collide skipped any mass whose last position was exactly on the plane since it couldn't tell which side it came from. Those masses slipped under
+		the plane on the very first step, and with a low ks they dragged the whole cloth through the floor. I fixed it by treating a mass that starts on the plane as coming
+		from the side opposite the one it's moving into. After that, no mass ended up below the plane in any of my runs.
+		</p>
+		<div style="display: flex; flex-direction: column; align-items: center;">
+			<table style="width: 100%; text-align: center; border-collapse: collapse;">
+			  <tr>
+				<td style="text-align: center;">
+				  <img src="assets/part4/fall_early.png" width="300px"/>
+				  <figcaption>Early: the bottom hits the plane and crumples</figcaption>
+				</td>
+				<td style="text-align: center;">
+				  <img src="assets/part4/fall_mid.png" width="300px"/>
+				  <figcaption>Middle: the cloth piles up on itself</figcaption>
+				</td>
+				<td style="text-align: center;">
+				  <img src="assets/part4/fall_rest.png" width="300px"/>
+				  <figcaption>Late: fallen over and folded on the plane</figcaption>
+				</td>
+			  </tr>
+			</table>
+		</div>
+		<p>
+		When the bottom edge hits the plane, the rest of the cloth keeps falling and crumples into horizontal wrinkles near the bottom. The wrinkles stack into layers on top
+		of each other instead of passing through, and eventually the part that is still standing tips over and lies folded on the plane. Like the spec says, it never fully
+		stops, since the layers keep pushing each other apart a little and the pile slowly flattens out.
+		</p>
+		<p>
+		I also measured the height of the pile 10 seconds after the drop for different ks and density values.
+		</p>
+		<table style="width: 100%; text-align: center; border-collapse: collapse;" border="1">
+			<tr>
+				<th>ks (N/m)</th><th>Density (GUI)</th><th>Pile height after 10 s</th>
+			</tr>
+			<tr><td>500</td><td>15</td><td>0.037</td></tr>
+			<tr><td>5000</td><td>15</td><td>0.063</td></tr>
+			<tr><td>50000</td><td>15</td><td>0.109</td></tr>
+			<tr><td>5000</td><td>1.5</td><td>0.065</td></tr>
+			<tr><td>5000</td><td>150</td><td>0.057</td></tr>
+		</table>
+		<div style="display: flex; flex-direction: column; align-items: center;">
+			<table style="width: 100%; text-align: center; border-collapse: collapse;">
+			  <tr>
+				<td style="text-align: center;">
+				  <img src="assets/part4/ks_low.png" width="400px"/>
+				  <figcaption>ks = 500</figcaption>
+				</td>
+				<td style="text-align: center;">
+				  <img src="assets/part4/ks_high.png" width="400px"/>
+				  <figcaption>ks = 50000</figcaption>
+				</td>
+			  </tr>
+			  <tr>
+				<td style="text-align: center;">
+				  <img src="assets/part4/density_low.png" width="400px"/>
+				  <figcaption>Density = 1.5</figcaption>
+				</td>
+				<td style="text-align: center;">
+				  <img src="assets/part4/density_high.png" width="400px"/>
+				  <figcaption>Density = 150</figcaption>
+				</td>
+			  </tr>
+			</table>
+		</div>
+		<p>
+		All four were taken around the same time after the drop. With a low ks the cloth is soft, so the bottom absorbs the fall by crumpling into lots of very fine,
+		tightly packed wrinkles while the rest stays standing above it like a wall, and it ends up as the flattest pile. With a high ks the cloth is stiff and can't crumple
+		finely, so it buckles into a few big rounded loops and rolls over as a whole. By the same moment it has already fallen over into thick layers, and its pile ends up
+		the tallest.
+		</p>
+		<p>
+		Density does the opposite. Heavy cloth (density 150) looks like the low ks case and light cloth (density 1.5) looks almost exactly like the high ks case. This is
+		the same ratio idea from Part 2, since ks = 50000 with density 15 and ks = 5000 with density 1.5 have the same ratio. Their pile heights in the table don't match
+		exactly because each run starts with different tiny random offsets in the vertical cloth, and folding is chaotic enough that small differences grow.
+		</p>
 
 		<h2>Part 5: Shaders</h2>
-		Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.
 
-		<h2>(Optional) Part 6: Extra Credit - Additional cloth simulation features!</h2>
-		Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.
-		
-		<h2>Additional Notes (please remove)</h2>
-		<ul>
-			<li>You can also add code if you'd like as so: <code>code code code</code></li>
-			<li>If you'd like to add math equations, 
-				<ul>
-					<li>You can write inline equations like so: \( a^2 + b^2 = c^2 \)</li>
-					<li>You can write display equations like so: \[ a^2 + b^2 = c^2 \]</li>
-				</ul>
-			</li>
-		</ul>
+		<p>
+		A shader program is a small program that runs on the GPU as one step of the graphics pipeline. Instead of computing every pixel one at a time on the CPU like the
+		path tracer, the GPU runs the same shader on thousands of vertices or pixels at once, which is what makes real-time rendering possible. A shader program has two
+		parts that work together. The vertex shader runs once per vertex. It transforms the vertex's position into screen space by writing gl_Position, and passes along
+		values like the world space position, normal, and uv coordinates. The GPU then rasterizes each triangle and interpolates those values across it. The fragment shader
+		runs once per fragment (basically once per pixel) and uses the interpolated values to pick that fragment's color. Lighting and materials mostly come from the
+		fragment shader, since it takes the surface position, normal, camera, and light and uses a shading model to figure out how much light reaches the eye.
+		</p>
+		<p>
+		Diffuse.frag computes kd * (I / r^2) * max(0, n dot l). I take the vector from the fragment to the light, use its squared length as r^2, and normalize it to get l.
+		For kd I use the color picked in the GUI, which is white by default. Blinn-Phong adds two more terms to this, ka * Ia + kd * (I / r^2) * max(0, n dot l) +
+		ks * (I / r^2) * max(0, n dot h)^p. The ambient term ka * Ia is a constant that fakes light bouncing around the scene, so the sides facing away from the light aren't
+		pure black. The diffuse term is matte reflection, where light scatters the same in every direction, so brightness only depends on how directly the surface faces the
+		light. The specular term is the shiny highlight. h is the half vector between the directions to the light and to the camera, and when the normal lines up with h,
+		light is reflecting straight into the camera. The exponent p controls how tight the highlight is. I used ka = 0.1, Ia = 1, kd = the GUI color, ks = 0.5, and p = 100.
+		To show each term by itself, I made three extra shaders, Phong_Ambient, Phong_Diffuse, and Phong_Specular, which are copies of Phong.frag that only output one term.
+		The app adds every .frag file in the shaders folder to the shader menu automatically.
+		</p>
+		<div style="display: flex; flex-direction: column; align-items: center;">
+			<table style="width: 100%; text-align: center; border-collapse: collapse;">
+			  <tr>
+				<td style="text-align: center;">
+				  <img src="assets/part5/phong_ambient.png" width="400px"/>
+				  <figcaption>Ambient only</figcaption>
+				</td>
+				<td style="text-align: center;">
+				  <img src="assets/part5/phong_diffuse.png" width="400px"/>
+				  <figcaption>Diffuse only</figcaption>
+				</td>
+			  </tr>
+			  <tr>
+				<td style="text-align: center;">
+				  <img src="assets/part5/phong_specular.png" width="400px"/>
+				  <figcaption>Specular only</figcaption>
+				</td>
+				<td style="text-align: center;">
+				  <img src="assets/part5/phong_full.png" width="400px"/>
+				  <figcaption>Full Blinn-Phong</figcaption>
+				</td>
+			  </tr>
+			</table>
+		</div>
+		<p>
+		Ambient by itself is just a flat dark silhouette with no shape. Diffuse shows the folds, bright where the cloth faces the light and dark where it turns away.
+		Specular is black almost everywhere except a small sharp highlight near the top of the sphere, where the normal points halfway between the light and the camera,
+		and a thin streak along one fold. Added together, the cloth has shape, shadows that aren't completely black, and a slight shine.
+		</p>
+		<p>
+		Texture.frag samples u_texture_1 at the fragment's uv coordinate with texture() and outputs that color. For my custom texture, I replaced textures/texture_1.png
+		with a tartan pattern I generated with a short Python script. It's colored stripes woven in both directions with a diagonal twill pattern, and the stripes repeat
+		exactly twice across the image so the texture tiles without a visible seam.
+		</p>
+		<figure>
+			<img src="assets/part5/texture_custom.png" width="500px"/>
+			<figcaption>Texture shader with my tartan texture</figcaption>
+		</figure>
+		<p>
+		Bump mapping fakes surface detail by changing the normals used for shading without moving any geometry. I read the height h(u, v) from the red channel of the
+		height map and measure how fast it changes one texel over in each direction, dU = (h(u + 1/w, v) - h(u, v)) * kh * kn and dV = (h(u, v + 1/h) - h(u, v)) * kh * kn,
+		where w and h are the texture's width and height and kh and kn are the height and normal scaling from the GUI. In the surface's local space the new normal is
+		(-dU, -dV, 1). To get it back to model space I build the TBN matrix from the tangent t, the normal n, and the bitangent b = n x t, multiply, and then do Blinn-Phong
+		with that normal instead of the original one. The spec says not to use the default texture_2.png, so my bump and displacement shaders read texture_3.png
+		(u_texture_3) instead. For all of these the normal scaling is 100 and the height scaling is 0.02.
+		</p>
+		<div style="display: flex; flex-direction: column; align-items: center;">
+			<table style="width: 100%; text-align: center; border-collapse: collapse;">
+			  <tr>
+				<td style="text-align: center;">
+				  <img src="assets/part5/bump_cloth.png" width="400px"/>
+				  <figcaption>Bump mapping on the cloth</figcaption>
+				</td>
+				<td style="text-align: center;">
+				  <img src="assets/part5/bump_sphere.png" width="400px"/>
+				  <figcaption>Bump mapping on the sphere</figcaption>
+				</td>
+			  </tr>
+			</table>
+		</div>
+		<p>
+		Displacement mapping actually moves the geometry. In Displacement.vert I move each vertex along its normal by h(u, v) * kh before transforming it, and
+		Displacement.frag shades with the same bumped normals as the bump shader. Bump mapping only changes the lighting, so the sphere's outline stays perfectly round,
+		while displacement changes the real shape. The height map is a brick pattern where the bricks are all about the same height and only the thin mortar lines are lower.
+		On the cloth in this screenshot it's obvious, since the bricks stick out of the surface and the edges get jagged, which bump mapping can't do. On the sphere it's a lot
+		smaller. The displacement happens in model space, and the sphere is drawn as a unit sphere that gets scaled down to radius 0.184, so a height scaling of 0.02 only
+		moves the sphere's surface about 0.004 units while the cloth moves the full 0.02.
+		</p>
+		<figure>
+			<img src="assets/part5/displacement_sphere.png" width="500px"/>
+			<figcaption>Displacement mapping on the sphere and cloth</figcaption>
+		</figure>
+		<div style="display: flex; flex-direction: column; align-items: center;">
+			<table style="width: 100%; text-align: center; border-collapse: collapse;">
+			  <tr>
+				<td style="text-align: center;">
+				  <img src="assets/part5/bump_16.png" width="400px"/>
+				  <figcaption>Bump, -o 16 -a 16</figcaption>
+				</td>
+				<td style="text-align: center;">
+				  <img src="assets/part5/displacement_16.png" width="400px"/>
+				  <figcaption>Displacement, -o 16 -a 16</figcaption>
+				</td>
+			  </tr>
+			  <tr>
+				<td style="text-align: center;">
+				  <img src="assets/part5/bump_128.png" width="400px"/>
+				  <figcaption>Bump, -o 128 -a 128</figcaption>
+				</td>
+				<td style="text-align: center;">
+				  <img src="assets/part5/displacement_128.png" width="400px"/>
+				  <figcaption>Displacement, -o 128 -a 128</figcaption>
+				</td>
+			  </tr>
+			</table>
+		</div>
+		<p>
+		With bump mapping, the bricks look the same at 16 x 16 and 128 x 128, since the normals are computed per fragment straight from the texture and don't depend on how
+		many vertices the sphere has. The only thing that changes is the outline, which is made of visible straight segments at 16 x 16 and smooth at 128 x 128.
+		Displacement can only move vertices that exist, so it depends on the mesh. With only 16 x 16 vertices, the thin mortar lines fall in between vertices and the
+		geometry can't form grooves, while a fine mesh has vertices close enough to land in the mortar lines. On the sphere this is hard to see in my renders because of the
+		scaling above, so at both resolutions the displaced sphere looks almost the same as the bumped one, just slightly bigger. The shading also looks the same since both
+		use the same bumped normals. The cloth is where the vertex density shows, since it has 50 x 50 vertices and the full displacement, and its bricks are raised into
+		real ridges along its jagged edges.
+		</p>
+		<p>
+		Mirror.frag treats the surface as a perfect mirror. I compute w_o, the direction from the fragment to the camera, reflect -w_o across the normal to get w_i, and
+		sample the cubemap in that direction. The cubemap stands in for an environment that's infinitely far away, so this gives reflections without tracing any rays.
+		</p>
+		<div style="display: flex; flex-direction: column; align-items: center;">
+			<table style="width: 100%; text-align: center; border-collapse: collapse;">
+			  <tr>
+				<td style="text-align: center;">
+				  <img src="assets/part5/mirror_cloth.png" width="400px"/>
+				  <figcaption>Mirror shader on the cloth</figcaption>
+				</td>
+				<td style="text-align: center;">
+				  <img src="assets/part5/mirror_sphere.png" width="400px"/>
+				  <figcaption>Mirror shader on the sphere</figcaption>
+				</td>
+			  </tr>
+			</table>
+		</div>
 		</div>
 	</body>
 </html>
